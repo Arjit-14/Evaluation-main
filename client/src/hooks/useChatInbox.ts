@@ -79,6 +79,17 @@ export const useChatInbox = (openChatId?: string) => {
 		)
 	);
 
+	// keep partner online status and lastSeenAt fresh in cache
+	useSocketEvent<{ userId: string; online: boolean; lastSeenAt?: string }>('isOnline', ({ userId, online, lastSeenAt }) =>
+		update((chats) =>
+			chats.map((c) =>
+				c.partner?._id !== userId
+					? c
+					: { ...c, partner: { ...c.partner, online, lastSeenAt: !online && lastSeenAt ? lastSeenAt : c.partner.lastSeenAt } }
+			)
+		)
+	);
+
 	// the chat on screen has no unread messages
 	useEffect(() => {
 		if (openChatId) clearUnread(openChatId);
