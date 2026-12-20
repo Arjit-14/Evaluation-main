@@ -22,7 +22,7 @@ export const mergeMessages = (current: Message[], incoming: Message[]) => {
 		const status = rankOf(existing.status) > rankOf(m.status) ? existing.status : m.status;
 		byId.set(id, { ...existing, ...m, status });
 	}
-	return [...byId.values()].sort((a, b) => timeOf(a) - timeOf(b));
+	return [...byId.values()].sort((a, b) => timeOf(a) - timeOf(b) || String(a._id).localeCompare(String(b._id)));
 };
 
 /** A MongoDB-style id made in the browser, so a message has its final id before the server has seen it (see README: "message ids") */

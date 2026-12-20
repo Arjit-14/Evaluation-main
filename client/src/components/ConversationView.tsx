@@ -26,9 +26,12 @@ export const ConversationView = ({ chat }: { chat: ChatSummary }) => {
 	const navigate = useNavigate();
 	const { user } = useAuth();
 	const { onlineUsers } = useSocket();
-	const { messages, uploads, loading, error, partnerTyping, send, sendFiles, retry, notifyTyping } = useConversation(chat._id);
+	const { messages, uploads, loading, hasMore, loadingMore, loadMore, error, partnerTyping, send, sendFiles, retry, notifyTyping } = useConversation(chat._id);
 	const bottomRef = useRef<HTMLDivElement>(null);
 	const stickToBottom = useRef(true);
+	const prependAnchorRef = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
+	const prevFirstIdRef = useRef<string | null>(null);
+	const lastChatIdRef = useRef(chat._id);
 	const messageInputRef = useRef<HTMLTextAreaElement>(null);
 	const imageRef = useRef<HTMLInputElement>(null);
 	const fileRef = useRef<HTMLInputElement>(null);
@@ -37,13 +40,41 @@ export const ConversationView = ({ chat }: { chat: ChatSummary }) => {
 	const partner = chat.partner;
 	const online = !!partner && (onlineUsers.has(partner._id) || !!partner.online);
 
-	// Follow new messages, unless the reader scrolled up (their own messages always scroll down)
+	const triggerLoadMore = () => {
+		const el = bottomRef.current;
+		if (!el || loading || loadingMore || !hasMore) return;
+		prependAnchorRef.current = { scrollHeight: el.scrollHeight, scrollTop: el.scrollTop };
+		loadMore().then((loaded) => {
+			if (!loaded) prependAnchorRef.current = null;
+		});
+	};
+
+	// Follow new messages, unless the reader scrolled up (their own messages always scroll down).
+	// When older messages are prepended at the top, keep the reader's exact scroll position with no jump.
 	useLayoutEffect(() => {
 		const el = bottomRef.current;
-		if (!el) return;
+		if (lastChatIdRef.current !== chat._id) {
+			lastChatIdRef.current = chat._id;
+			prependAnchorRef.current = null;
+			prevFirstIdRef.current = null;
+			stickToBottom.current = true;
+			return;
+		}
+		if (!el || loading) return;
+
+		const firstId = messages[0]?._id ?? null;
+		if (prependAnchorRef.current && firstId && firstId !== prevFirstIdRef.current) {
+			const { scrollHeight, scrollTop } = prependAnchorRef.current;
+			el.scrollTop = scrollTop + (el.scrollHeight - scrollHeight);
+			prependAnchorRef.current = null;
+			prevFirstIdRef.current = firstId;
+			return;
+		}
+		prevFirstIdRef.current = firstId;
+
 		const last = messages[messages.length - 1];
 		if (stickToBottom.current || last?.sender === user?._id) el.scrollTop = el.scrollHeight;
-	}, [messages, uploads, partnerTyping, loading, user?._id]);
+	}, [chat._id, messages, uploads, partnerTyping, loading, user?._id]);
 
 	// ---- Voice notes ----
 	// Recorded in the browser's own format (WebM in Chrome, MP4 in Safari) and named so, so it plays everywhere.
@@ -246,6 +277,7 @@ export const ConversationView = ({ chat }: { chat: ChatSummary }) => {
 				onScroll={(e) => {
 					const el = e.currentTarget;
 					stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+					if (el.scrollTop < 120 && hasMore && !loadingMore && !loading) triggerLoadMore();
 				}}
 				style={{ scrollbarWidth: 'thin', scrollbarColor: '#641368 #f3e8ff' }}
 			>
@@ -270,6 +302,12 @@ export const ConversationView = ({ chat }: { chat: ChatSummary }) => {
 				/>
 				{!loading ? (
 					<>
+						{loadingMore && (
+							<div className='flex items-center justify-center gap-2 py-1 text-xs text-gray-500' role='status' aria-live='polite'>
+								<LoaderCircle className='h-4 w-4 animate-spin text-[#641368]' />
+								<span>Loading older messages…</span>
+							</div>
+						)}
 						{error && <p className='mx-auto w-fit rounded-lg bg-white px-4 py-2 text-sm text-red-600 shadow-sm'>{error}</p>}
 						{!error && messages.length === 0 && uploads.length === 0 && (
 							<div className='flex justify-center'>

@@ -136,3 +136,49 @@ test('attachments: upload, share, and refuse a file a browser could run', async 
 test('a socket without a valid token is refused', async () => {
 	await assert.rejects(t.socketFor('not-a-token'));
 });
+
+test('a 500-message chat pages backwards to message 1 with no duplicates and stops when hasMore is false', async () => {
+	const Message = require('../src/models/message.model');
+	const [p1, p2] = [await t.register('PageOne'), await t.register('PageTwo')];
+	const created = await t.api('POST', '/chats', { token: p1.token, body: { userId: p2.user._id } });
+	assert.equal(created.status, 201);
+	const pagedChatId = created.body.chat._id;
+
+	const base = Date.now() - 600_000;
+	const docs = Array.from({ length: 500 }, (_, i) => ({
+		chat: pagedChatId,
+		sender: i % 2 === 0 ? p1.user._id : p2.user._id,
+		content: `msg-${i + 1}`,
+		status: 'sent',
+		// Include occasional same-millisecond timestamps to verify cursor tie-breaking
+		createdAt: new Date(base + Math.floor(i / 2) * 1000),
+		updatedAt: new Date(base + Math.floor(i / 2) * 1000),
+	}));
+	await Message.insertMany(docs);
+
+	const collected = [];
+	const seen = new Set();
+	let before;
+	let pages = 0;
+
+	while (true) {
+		const query = before ? `?limit=50&before=${before}` : '?limit=50';
+		const res = await t.api('GET', `/messages/${pagedChatId}${query}`, { token: p1.token });
+		assert.equal(res.status, 200);
+		pages += 1;
+		assert.equal(res.body.messages.length, 50);
+		for (const m of res.body.messages) {
+			assert.equal(seen.has(m._id), false, `duplicate message ${m._id}`);
+			seen.add(m._id);
+		}
+		collected.unshift(...res.body.messages);
+		before = res.body.messages[0]._id;
+		if (!res.body.hasMore) break;
+		assert.ok(pages < 20, 'pagination loop did not terminate');
+	}
+
+	assert.equal(pages, 10);
+	assert.equal(collected.length, 500);
+	assert.equal(collected[0].content, 'msg-1');
+	assert.equal(collected[499].content, 'msg-500');
+});
