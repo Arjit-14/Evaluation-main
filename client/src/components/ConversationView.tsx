@@ -8,6 +8,7 @@ import { Dialog, DialogClose, DialogContent, DialogTitle } from '~/components/ui
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '~/components/ui/dropdown-menu';
 import { Skeleton } from '~/components/ui/skeleton';
 import { ChatComposer, composerActionClass, composerIconClass } from '~/components/chat-composer';
+import { EmojiPickerButton } from '~/components/EmojiPickerButton';
 import LinkifiedText from '~/components/LinkifiedText';
 import RenderAttachment from '~/components/RenderAttachment';
 import { useAuth } from '~/context/AuthContext';
@@ -17,6 +18,7 @@ import { fileUrl } from '~/lib/api';
 import type { ChatSummary } from '~/types';
 import { fileFormat } from '~/utils/files';
 import { formatClock } from '~/utils/format';
+import { insertAtCursor } from '~/utils/emoji';
 
 const MAX_STAGED = 5;
 const personPic = '/assets/person.jpg';
@@ -34,6 +36,7 @@ export const ConversationView = ({ chat }: { chat: ChatSummary }) => {
 	const fileRef = useRef<HTMLInputElement>(null);
 	const videoRef = useRef<HTMLInputElement>(null);
 	const [newMessage, setNewMessage] = useState('');
+	const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
 	const partner = chat.partner;
 	const online = !!partner && (onlineUsers.has(partner._id) || !!partner.online);
 
@@ -206,7 +209,21 @@ export const ConversationView = ({ chat }: { chat: ChatSummary }) => {
 		if (others.length) sendFiles(others, 'Files');
 	};
 
+	const handleSelectEmoji = (emoji: string) => {
+		const input = messageInputRef.current;
+		const { value, cursor } = insertAtCursor(newMessage, emoji, input?.selectionStart, input?.selectionEnd);
+		setNewMessage(value);
+		notifyTyping();
+		requestAnimationFrame(() => {
+			const el = messageInputRef.current;
+			if (!el) return;
+			el.focus();
+			el.setSelectionRange(cursor, cursor);
+		});
+	};
+
 	const handleEnterSend = () => {
+		setEmojiPickerOpen(false);
 		sendStagedFiles();
 		if (newMessage.trim()) {
 			send(newMessage);
@@ -398,6 +415,7 @@ export const ConversationView = ({ chat }: { chat: ChatSummary }) => {
 					onPaste={handlePaste}
 					leading={
 						<>
+							<EmojiPickerButton open={emojiPickerOpen} onOpenChange={setEmojiPickerOpen} onSelect={handleSelectEmoji} disabled={!partner} />
 							<DropdownMenu>
 								<DropdownMenuTrigger asChild>
 									<Button variant='ghost' size='icon' type='button' aria-label='Attach a file' title='Attach a file' className={composerIconClass}>
