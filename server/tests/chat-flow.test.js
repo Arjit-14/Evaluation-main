@@ -136,3 +136,47 @@ test('attachments: upload, share, and refuse a file a browser could run', async 
 test('a socket without a valid token is refused', async () => {
 	await assert.rejects(t.socketFor('not-a-token'));
 });
+
+test('going offline emits lastSeenAt live and persists it on GET /chats', async () => {
+	const [eva, fin] = [await t.register('Eva'), await t.register('Fin')];
+	const chatRes = await t.api('POST', '/chats', { token: eva.token, body: { userId: fin.user._id } });
+	assert.equal(chatRes.status, 201);
+
+	const eSocket = await t.socketFor(eva.token);
+	const fSocket1 = await t.socketFor(fin.token);
+	const fSocket2 = await t.socketFor(fin.token);
+
+	// Closing one of two open sockets should NOT mark Fin offline
+	let wentOfflineEarly = false;
+	const earlyListener = (p) => {
+		if (p.userId === fin.user._id && p.online === false) wentOfflineEarly = true;
+	};
+	eSocket.on('isOnline', earlyListener);
+	fSocket1.close();
+	await new Promise((r) => setTimeout(r, 150));
+	eSocket.off('isOnline', earlyListener);
+	assert.equal(wentOfflineEarly, false);
+
+	// Closing the last socket emits online: false with lastSeenAt
+	const offlineEvent = new Promise((resolve, reject) => {
+		const timer = setTimeout(() => reject(new Error('timed out waiting for isOnline offline')), 4000);
+		const onEvent = (p) => {
+			if (p.userId === fin.user._id && p.online === false) {
+				clearTimeout(timer);
+				eSocket.off('isOnline', onEvent);
+				resolve(p);
+			}
+		};
+		eSocket.on('isOnline', onEvent);
+	});
+	fSocket2.close();
+	const payload = await offlineEvent;
+	assert.equal(payload.online, false);
+	assert.ok(payload.lastSeenAt && !Number.isNaN(Date.parse(payload.lastSeenAt)));
+
+	// Persists across reload (GET /chats)
+	const chats = (await t.api('GET', '/chats', { token: eva.token })).body.chats;
+	const finChat = chats.find((c) => c.partner?._id === fin.user._id);
+	assert.equal(finChat.partner.online, false);
+	assert.equal(finChat.partner.lastSeenAt, payload.lastSeenAt);
+});

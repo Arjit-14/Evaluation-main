@@ -17,6 +17,19 @@ export const formatListTime = (date?: string | Date) => {
 	return d.toLocaleDateString([], { day: '2-digit', month: '2-digit', year: '2-digit' });
 };
 
+/** Subtitle under a person's name when they are offline, matching formatListTime wording */
+export const formatLastSeen = (date?: string | Date | null) => {
+	if (!date) return '';
+	const d = new Date(date);
+	if (Number.isNaN(d.getTime())) return '';
+	const time = formatClock(d);
+	const today = startOfToday();
+	if (d.getTime() >= today) return `last seen today at ${time}`;
+	if (d.getTime() >= today - DAY) return `last seen yesterday at ${time}`;
+	if (d.getTime() >= today - 6 * DAY) return `last seen ${d.toLocaleDateString([], { weekday: 'long' })} at ${time}`;
+	return `last seen ${d.toLocaleDateString([], { day: '2-digit', month: '2-digit', year: '2-digit' })} at ${time}`;
+};
+
 /** The label of a day separator inside a conversation */
 export const formatDayLabel = (date: string | Date) => {
 	const d = new Date(date);
