@@ -27,13 +27,15 @@ export const ConversationView = ({ chat }: { chat: ChatSummary }) => {
 	const navigate = useNavigate();
 	const { user } = useAuth();
 	const { onlineUsers } = useSocket();
-	const { messages, uploads, loading, error, partnerTyping, send, sendFiles, retry, notifyTyping } = useConversation(chat._id);
+	const { messages, uploads, loading, hasMore, loadingMore, loadMore, error, partnerTyping, send, sendFiles, retry, notifyTyping } = useConversation(chat._id);
 	const bottomRef = useRef<HTMLDivElement>(null);
 	const stickToBottom = useRef(true);
 	const autoScrollingRef = useRef(false);
 	const autoScrollTimerRef = useRef<ReturnType<typeof setTimeout>>();
 	const seenIdsRef = useRef(new Set<string>());
 	const initializedRef = useRef(false);
+	const prependAnchorRef = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
+	const prevFirstIdRef = useRef<string | null>(null);
 	const lastChatIdRef = useRef(chat._id);
 	const prevUploadsCountRef = useRef(0);
 	const [isScrolledUp, setIsScrolledUp] = useState(false);
@@ -48,13 +50,25 @@ export const ConversationView = ({ chat }: { chat: ChatSummary }) => {
 
 	useEffect(() => () => clearTimeout(autoScrollTimerRef.current), []);
 
-	// Follow new messages, unless the reader scrolled up (their own messages always scroll down)
+	const triggerLoadMore = () => {
+		const el = bottomRef.current;
+		if (!el || loading || loadingMore || !hasMore) return;
+		prependAnchorRef.current = { scrollHeight: el.scrollHeight, scrollTop: el.scrollTop };
+		loadMore().then((loaded) => {
+			if (!loaded) prependAnchorRef.current = null;
+		});
+	};
+
+	// Follow new messages, unless the reader scrolled up (their own messages always scroll down).
+	// When older messages are prepended at the top, keep the reader's exact scroll position with no jump.
 	useLayoutEffect(() => {
 		const el = bottomRef.current;
 		if (lastChatIdRef.current !== chat._id) {
 			lastChatIdRef.current = chat._id;
 			seenIdsRef.current.clear();
 			initializedRef.current = false;
+			prependAnchorRef.current = null;
+			prevFirstIdRef.current = null;
 			stickToBottom.current = true;
 			autoScrollingRef.current = false;
 			prevUploadsCountRef.current = 0;
@@ -67,10 +81,12 @@ export const ConversationView = ({ chat }: { chat: ChatSummary }) => {
 
 		const hasNewUpload = uploads.length > prevUploadsCountRef.current;
 		prevUploadsCountRef.current = uploads.length;
+		const firstId = messages[0]?._id ?? null;
 
 		if (!initializedRef.current) {
 			countNewIncoming(messages, seenIdsRef.current, user?._id);
 			initializedRef.current = true;
+			prevFirstIdRef.current = firstId;
 			stickToBottom.current = true;
 			autoScrollingRef.current = false;
 			setIsScrolledUp(false);
@@ -78,6 +94,17 @@ export const ConversationView = ({ chat }: { chat: ChatSummary }) => {
 			el.scrollTop = el.scrollHeight;
 			return;
 		}
+
+		if (prependAnchorRef.current && firstId && firstId !== prevFirstIdRef.current) {
+			// Mark prepended older messages as seen so they never increment the new-message count
+			countNewIncoming(messages, seenIdsRef.current, user?._id);
+			const { scrollHeight, scrollTop } = prependAnchorRef.current;
+			el.scrollTop = scrollTop + (el.scrollHeight - scrollHeight);
+			prependAnchorRef.current = null;
+			prevFirstIdRef.current = firstId;
+			return;
+		}
+		prevFirstIdRef.current = firstId;
 
 		const { incomingFromPartner, hasOwnNew } = countNewIncoming(messages, seenIdsRef.current, user?._id);
 		if (hasOwnNew || hasNewUpload) {
@@ -329,6 +356,7 @@ export const ConversationView = ({ chat }: { chat: ChatSummary }) => {
 							stickToBottom.current = false;
 							setIsScrolledUp(true);
 						}
+						if (el.scrollTop < 120 && hasMore && !loadingMore && !loading) triggerLoadMore();
 					}}
 					style={{ scrollbarWidth: 'thin', scrollbarColor: '#641368 #f3e8ff' }}
 				>
@@ -353,6 +381,12 @@ export const ConversationView = ({ chat }: { chat: ChatSummary }) => {
 				/>
 				{!loading ? (
 					<>
+						{loadingMore && (
+							<div className='flex items-center justify-center gap-2 py-1 text-xs text-gray-500' role='status' aria-live='polite'>
+								<LoaderCircle className='h-4 w-4 animate-spin text-[#641368]' />
+								<span>Loading older messages…</span>
+							</div>
+						)}
 						{error && <p className='mx-auto w-fit rounded-lg bg-white px-4 py-2 text-sm text-red-600 shadow-sm'>{error}</p>}
 						{!error && messages.length === 0 && uploads.length === 0 && (
 							<div className='flex justify-center'>
