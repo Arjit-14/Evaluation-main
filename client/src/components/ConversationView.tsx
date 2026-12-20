@@ -1,4 +1,4 @@
-import { Check, CheckCheck, Clock, LoaderCircle } from 'lucide-react';
+import { Check, CheckCheck, ChevronDown, Clock, LoaderCircle } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { MdArrowBack, MdAttachFile, MdDelete, MdFileCopy, MdImage, MdMic, MdPause, MdSend, MdVideocam } from 'react-icons/md';
 import { useNavigate } from 'react-router-dom';
@@ -17,6 +17,7 @@ import { fileUrl } from '~/lib/api';
 import type { ChatSummary } from '~/types';
 import { fileFormat } from '~/utils/files';
 import { formatClock, formatLastSeen } from '~/utils/format';
+import { countNewIncoming, isNearBottom } from '~/utils/scrollUnread';
 
 const MAX_STAGED = 5;
 const personPic = '/assets/person.jpg';
@@ -29,6 +30,14 @@ export const ConversationView = ({ chat }: { chat: ChatSummary }) => {
 	const { messages, uploads, loading, error, partnerTyping, send, sendFiles, retry, notifyTyping } = useConversation(chat._id);
 	const bottomRef = useRef<HTMLDivElement>(null);
 	const stickToBottom = useRef(true);
+	const autoScrollingRef = useRef(false);
+	const autoScrollTimerRef = useRef<ReturnType<typeof setTimeout>>();
+	const seenIdsRef = useRef(new Set<string>());
+	const initializedRef = useRef(false);
+	const lastChatIdRef = useRef(chat._id);
+	const prevUploadsCountRef = useRef(0);
+	const [isScrolledUp, setIsScrolledUp] = useState(false);
+	const [newCount, setNewCount] = useState(0);
 	const messageInputRef = useRef<HTMLTextAreaElement>(null);
 	const imageRef = useRef<HTMLInputElement>(null);
 	const fileRef = useRef<HTMLInputElement>(null);
@@ -37,13 +46,69 @@ export const ConversationView = ({ chat }: { chat: ChatSummary }) => {
 	const partner = chat.partner;
 	const online = !!partner && (onlineUsers.has(partner._id) || !!partner.online);
 
+	useEffect(() => () => clearTimeout(autoScrollTimerRef.current), []);
+
 	// Follow new messages, unless the reader scrolled up (their own messages always scroll down)
 	useLayoutEffect(() => {
 		const el = bottomRef.current;
+		if (lastChatIdRef.current !== chat._id) {
+			lastChatIdRef.current = chat._id;
+			seenIdsRef.current.clear();
+			initializedRef.current = false;
+			stickToBottom.current = true;
+			autoScrollingRef.current = false;
+			prevUploadsCountRef.current = 0;
+			setIsScrolledUp(false);
+			setNewCount(0);
+			return;
+		}
+		if (!el || loading) return;
+		if (messages.some((m) => m.chat !== chat._id)) return;
+
+		const hasNewUpload = uploads.length > prevUploadsCountRef.current;
+		prevUploadsCountRef.current = uploads.length;
+
+		if (!initializedRef.current) {
+			countNewIncoming(messages, seenIdsRef.current, user?._id);
+			initializedRef.current = true;
+			stickToBottom.current = true;
+			autoScrollingRef.current = false;
+			setIsScrolledUp(false);
+			setNewCount(0);
+			el.scrollTop = el.scrollHeight;
+			return;
+		}
+
+		const { incomingFromPartner, hasOwnNew } = countNewIncoming(messages, seenIdsRef.current, user?._id);
+		if (hasOwnNew || hasNewUpload) {
+			stickToBottom.current = true;
+			autoScrollingRef.current = false;
+			setIsScrolledUp(false);
+			setNewCount(0);
+			el.scrollTop = el.scrollHeight;
+			return;
+		}
+
+		if (stickToBottom.current) {
+			el.scrollTop = el.scrollHeight;
+		} else if (incomingFromPartner > 0) {
+			setNewCount((c) => c + incomingFromPartner);
+		}
+	}, [chat._id, messages, uploads, partnerTyping, loading, user?._id]);
+
+	const scrollToBottom = () => {
+		const el = bottomRef.current;
 		if (!el) return;
-		const last = messages[messages.length - 1];
-		if (stickToBottom.current || last?.sender === user?._id) el.scrollTop = el.scrollHeight;
-	}, [messages, uploads, partnerTyping, loading, user?._id]);
+		autoScrollingRef.current = true;
+		stickToBottom.current = true;
+		setIsScrolledUp(false);
+		setNewCount(0);
+		el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+		clearTimeout(autoScrollTimerRef.current);
+		autoScrollTimerRef.current = setTimeout(() => {
+			autoScrollingRef.current = false;
+		}, 600);
+	};
 
 	// ---- Voice notes ----
 	// Recorded in the browser's own format (WebM in Chrome, MP4 in Safari) and named so, so it plays everywhere.
@@ -242,15 +307,31 @@ export const ConversationView = ({ chat }: { chat: ChatSummary }) => {
 				</div>
 			</div>
 
-			<div
-				className='min-h-0 flex-1 space-y-4 overflow-y-auto overflow-x-hidden bg-gray-50 p-4'
-				ref={bottomRef}
-				onScroll={(e) => {
-					const el = e.currentTarget;
-					stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
-				}}
-				style={{ scrollbarWidth: 'thin', scrollbarColor: '#641368 #f3e8ff' }}
-			>
+			<div className='relative flex min-h-0 flex-1 flex-col'>
+				<div
+					className='min-h-0 flex-1 space-y-4 overflow-y-auto overflow-x-hidden bg-gray-50 p-4'
+					ref={bottomRef}
+					onWheel={() => {
+						autoScrollingRef.current = false;
+					}}
+					onTouchStart={() => {
+						autoScrollingRef.current = false;
+					}}
+					onScroll={(e) => {
+						const el = e.currentTarget;
+						const nearBottom = isNearBottom(el.scrollHeight, el.scrollTop, el.clientHeight);
+						if (nearBottom) {
+							autoScrollingRef.current = false;
+							stickToBottom.current = true;
+							setIsScrolledUp(false);
+							setNewCount(0);
+						} else if (!autoScrollingRef.current) {
+							stickToBottom.current = false;
+							setIsScrolledUp(true);
+						}
+					}}
+					style={{ scrollbarWidth: 'thin', scrollbarColor: '#641368 #f3e8ff' }}
+				>
 				<style
 					dangerouslySetInnerHTML={{
 						__html: `
@@ -347,6 +428,23 @@ export const ConversationView = ({ chat }: { chat: ChatSummary }) => {
 							</div>
 						))}
 					</div>
+				)}
+				</div>
+
+				{isScrolledUp && (
+					<button
+						type='button'
+						onClick={scrollToBottom}
+						aria-label={newCount > 0 ? `Scroll to bottom, ${newCount} new ${newCount === 1 ? 'message' : 'messages'}` : 'Scroll to bottom'}
+						className='absolute bottom-4 right-4 z-10 flex h-10 w-10 items-center justify-center rounded-full border border-purple-200 bg-white text-gray-700 shadow-md transition hover:bg-purple-50 hover:text-[#641368] focus:outline-none focus:ring-2 focus:ring-[#641368]/40'
+					>
+						<ChevronDown className='h-5 w-5' />
+						{newCount > 0 && (
+							<span className='absolute -right-1.5 -top-2 flex h-5 min-w-5 items-center justify-center rounded-full bg-[#641368] px-1.5 text-[11px] font-semibold leading-none text-white shadow'>
+								{newCount > 99 ? '99+' : newCount}
+							</span>
+						)}
+					</button>
 				)}
 			</div>
 
