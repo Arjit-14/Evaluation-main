@@ -136,3 +136,62 @@ test('attachments: upload, share, and refuse a file a browser could run', async 
 test('a socket without a valid token is refused', async () => {
 	await assert.rejects(t.socketFor('not-a-token'));
 });
+
+test('updating profile (name, about, avatar) broadcasts userUpdated live, persists, and blocks unsafe files', async () => {
+	const [u1, u2] = [await t.register('ProfOne'), await t.register('ProfTwo')];
+	const chatRes = await t.api('POST', '/chats', { token: u1.token, body: { userId: u2.user._id } });
+	assert.equal(chatRes.status, 201);
+
+	const s2 = await t.socketFor(u2.token);
+	const updatedEvent = t.waitFor(s2, 'userUpdated');
+
+	// Valid PNG avatar + name + about
+	const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+	const form = new FormData();
+	form.append('name', 'ProfOne Renamed');
+	form.append('about', 'Shipping A5 live!');
+	form.append('avatar', new Blob([pngBytes], { type: 'image/png' }), 'me.png');
+
+	const res = await fetch(`${t.url}/api/users/me`, {
+		method: 'PATCH',
+		headers: { Authorization: `Bearer ${u1.token}` },
+		body: form,
+	});
+	assert.equal(res.status, 200);
+	const body = await res.json();
+	assert.equal(body.user.name, 'ProfOne Renamed');
+	assert.equal(body.user.about, 'Shipping A5 live!');
+	assert.match(body.user.avatarUrl, /^\/uploads\/.+\.png$/);
+
+	// Uploaded avatar is served
+	assert.equal((await fetch(`${t.url}${body.user.avatarUrl}`)).status, 200);
+
+	// Partner receives live socket update without reloading
+	const live = await updatedEvent;
+	assert.equal(live._id, u1.user._id);
+	assert.equal(live.name, 'ProfOne Renamed');
+	assert.equal(live.about, 'Shipping A5 live!');
+	assert.equal(live.avatarUrl, body.user.avatarUrl);
+
+	// Persists on GET /auth/me and partner's GET /chats
+	const meRes = await t.api('GET', '/auth/me', { token: u1.token });
+	assert.equal(meRes.body.user.avatarUrl, body.user.avatarUrl);
+	const chatsRes = await t.api('GET', '/chats', { token: u2.token });
+	const u1Chat = chatsRes.body.chats.find((c) => c.partner?._id === u1.user._id);
+	assert.equal(u1Chat.partner.name, 'ProfOne Renamed');
+	assert.equal(u1Chat.partner.avatarUrl, body.user.avatarUrl);
+
+	// Unsafe SVG upload is refused
+	const svgForm = new FormData();
+	svgForm.append('avatar', new Blob(['<svg onload="alert(1)"/>'], { type: 'image/svg+xml' }), 'evil.svg');
+	const svgRes = await fetch(`${t.url}/api/users/me`, {
+		method: 'PATCH',
+		headers: { Authorization: `Bearer ${u1.token}` },
+		body: svgForm,
+	});
+	assert.equal(svgRes.status, 400);
+
+	// Empty name is refused
+	const emptyName = await t.api('PATCH', '/users/me', { token: u1.token, body: { name: '   ' } });
+	assert.equal(emptyName.status, 400);
+});

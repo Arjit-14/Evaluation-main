@@ -15,6 +15,7 @@ interface ChatListProps {
 	/** chats whose partner is typing right now */
 	typing?: Record<string, boolean>;
 	onNewChat: () => void;
+	onOpenProfile: () => void;
 }
 
 const TypingText = () => <span className='font-medium text-green-600'>typing…</span>;
@@ -69,10 +70,10 @@ const Row = ({
 
 let savedListScrollTop = 0;
 
-const ChatList = ({ chats, loading, typing = {}, onNewChat }: ChatListProps) => {
+const ChatList = ({ chats, loading, typing = {}, onNewChat, onOpenProfile }: ChatListProps) => {
 	const navigate = useNavigate();
 	const { chatId } = useParams();
-	const { logout } = useAuth();
+	const { user, logout } = useAuth();
 	const [query, setQuery] = useState('');
 	const [filter, setFilter] = useState<Filter>('all');
 	const listRef = useRef<HTMLDivElement>(null);
@@ -95,6 +96,22 @@ const ChatList = ({ chats, loading, typing = {}, onNewChat }: ChatListProps) => 
 		<aside className={`${chatId ? 'hidden md:flex' : 'flex'} min-h-0 w-full shrink-0 flex-col border-r border-gray-200 bg-white md:w-[340px] lg:w-[380px]`}>
 			<div className='flex items-center gap-2 px-4 pb-2 pt-4'>
 				<h1 className='flex-1 text-[22px] font-bold text-[#641368]'>Chats</h1>
+				<button
+					type='button'
+					aria-label='Edit profile'
+					title='Edit profile'
+					onClick={onOpenProfile}
+					className='rounded-full p-0.5 ring-2 ring-transparent transition hover:ring-purple-200 focus:outline-none focus:ring-purple-300'
+				>
+					<img
+						src={user?.avatarUrl ? fileUrl(user.avatarUrl) : '/assets/person.jpg'}
+						alt={user?.name || 'My profile'}
+						className='h-8 w-8 rounded-full object-cover'
+						onError={(e) => {
+							e.currentTarget.src = '/assets/person.jpg';
+						}}
+					/>
+				</button>
 				<button type='button' aria-label='New chat' title='New chat' onClick={onNewChat} className='rounded-full p-2 text-gray-600 hover:bg-gray-100'>
 					<MessageSquarePlus size={22} />
 				</button>

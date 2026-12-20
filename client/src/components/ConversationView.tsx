@@ -34,6 +34,7 @@ export const ConversationView = ({ chat }: { chat: ChatSummary }) => {
 	const fileRef = useRef<HTMLInputElement>(null);
 	const videoRef = useRef<HTMLInputElement>(null);
 	const [newMessage, setNewMessage] = useState('');
+	const [showPartnerProfile, setShowPartnerProfile] = useState(false);
 	const partner = chat.partner;
 	const online = !!partner && (onlineUsers.has(partner._id) || !!partner.online);
 
@@ -223,7 +224,13 @@ export const ConversationView = ({ chat }: { chat: ChatSummary }) => {
 					<Button variant='ghost' size='icon' className='-ml-2 text-gray-600 md:hidden' aria-label='Back to chats' onClick={() => navigate('/chats')}>
 						<MdArrowBack size={24} />
 					</Button>
-					<div className='flex min-w-0 flex-1 items-center gap-3 text-left'>
+					<button
+						type='button'
+						disabled={!partner}
+						onClick={() => setShowPartnerProfile(true)}
+						aria-label={partner ? `View ${partner.name}'s profile` : 'Profile'}
+						className='flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left transition hover:opacity-85 disabled:cursor-default disabled:hover:opacity-100'
+					>
 						<img
 							className='h-10 w-10 flex-shrink-0 rounded-full object-cover'
 							src={partner?.avatarUrl ? fileUrl(partner.avatarUrl) : personPic}
@@ -236,7 +243,7 @@ export const ConversationView = ({ chat }: { chat: ChatSummary }) => {
 							<span className='truncate font-semibold text-gray-900'>{partner?.name || 'Deleted user'}</span>
 							<span className='h-4 text-xs text-gray-500'>{partnerTyping ? <span className='font-medium text-green-600'>typing…</span> : online ? 'Online' : ''}</span>
 						</div>
-					</div>
+					</button>
 				</div>
 			</div>
 
@@ -452,6 +459,35 @@ export const ConversationView = ({ chat }: { chat: ChatSummary }) => {
 					}
 				/>
 			</div>
+
+			{/* Partner Profile Modal */}
+			{partner && (
+				<Dialog open={showPartnerProfile} onOpenChange={setShowPartnerProfile}>
+					<DialogContent className='rounded-2xl border-purple-100 p-0 sm:max-w-sm'>
+						<div className='border-b border-gray-100 px-5 py-4'>
+							<DialogTitle className='text-lg font-bold text-[#641368]'>Profile info</DialogTitle>
+						</div>
+						<div className='flex flex-col items-center gap-3 px-6 py-6 text-center'>
+							<img
+								src={partner.avatarUrl ? fileUrl(partner.avatarUrl) : personPic}
+								alt={partner.name}
+								className='h-28 w-28 rounded-full border-2 border-purple-100 object-cover shadow-sm'
+								onError={(e) => {
+									e.currentTarget.src = personPic;
+								}}
+							/>
+							<div>
+								<p className='text-lg font-semibold text-gray-900'>{partner.name}</p>
+								{online && <p className='text-xs font-medium text-green-600'>Online</p>}
+							</div>
+							<div className='mt-2 w-full rounded-xl bg-gray-50 px-4 py-3 text-left'>
+								<p className='text-[11px] font-semibold uppercase tracking-wide text-gray-400'>About</p>
+								<p className='mt-1 whitespace-pre-wrap text-sm text-gray-700 [overflow-wrap:anywhere]'>{partner.about || 'Hey there! I am using Vedaz Chat.'}</p>
+							</div>
+						</div>
+					</DialogContent>
+				</Dialog>
+			)}
 
 			{/* Voice Message Preview Modal */}
 			<Dialog open={isOpen}>
