@@ -16,7 +16,7 @@ const isVisible = () => document.visibilityState === 'visible';
  * its chat is open on screen right now.
  */
 export const useChatInbox = (openChatId?: string) => {
-	const { user } = useAuth();
+	const { user, updateUser } = useAuth();
 	const { socket } = useSocket();
 	const queryClient = useQueryClient();
 	const openRef = useRef(openChatId);
@@ -89,6 +89,19 @@ export const useChatInbox = (openChatId?: string) => {
 			)
 		)
 	);
+
+	// profile changes (name, about, avatar) stay in sync live in the chat list, header, and own devices
+	useSocketEvent<{ _id: string; name: string; about?: string; avatarUrl?: string }>('userUpdated', (updated) => {
+		if (user && updated._id === user._id) {
+			updateUser({ ...user, name: updated.name, about: updated.about ?? user.about, avatarUrl: updated.avatarUrl ?? user.avatarUrl });
+		}
+		const patchPartner = (c: ChatSummary): ChatSummary =>
+			c.partner?._id !== updated._id
+				? c
+				: { ...c, partner: { ...c.partner, name: updated.name, about: updated.about ?? c.partner.about, avatarUrl: updated.avatarUrl ?? c.partner.avatarUrl } };
+		update((chats) => chats.map(patchPartner));
+		queryClient.setQueriesData<ChatSummary>({ queryKey: ['chat'] }, (prev) => (prev ? patchPartner(prev) : prev));
+	});
 
 	// the chat on screen has no unread messages
 	useEffect(() => {
