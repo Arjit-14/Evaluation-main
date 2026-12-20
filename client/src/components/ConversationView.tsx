@@ -434,7 +434,7 @@ export const ConversationView = ({ chat }: { chat: ChatSummary }) => {
 						type='button'
 						onClick={scrollToBottom}
 						aria-label={newCount > 0 ? `Scroll to bottom, ${newCount} new ${newCount === 1 ? 'message' : 'messages'}` : 'Scroll to bottom'}
-						className='absolute bottom-4 right-4 z-10 flex h-10 w-10 items-center justify-center rounded-full border border-purple-200 bg-white text-gray-700 shadow-md transition hover:bg-purple-50 hover:text-[#641368] focus:outline-none focus:ring-2 focus:ring-[#641368]/40'
+						className='absolute bottom-4 left-1/2 z-10 flex h-10 w-10 -translate-x-1/2 items-center justify-center rounded-full border border-purple-200 bg-white text-gray-700 shadow-md transition hover:bg-purple-50 hover:text-[#641368] focus:outline-none focus:ring-2 focus:ring-[#641368]/40'
 					>
 						<ChevronDown className='h-5 w-5' />
 						{newCount > 0 && (
