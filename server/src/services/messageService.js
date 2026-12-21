@@ -57,4 +57,42 @@ const advanceStatus = async ({ chatId, receiverId, messageIds, status }) => {
 	return rows.map((r) => String(r._id));
 };
 
-module.exports = { createMessage, advanceStatus, isOnline };
+const EDIT_WINDOW_MS = 15 * 60 * 1000;
+const MAX_EDIT_LENGTH = 4000;
+
+/**
+ * Lets the original sender edit a text message within 15 minutes and broadcasts `message_edited`
+ * to both the sender's devices and the other participant.
+ */
+const editMessage = async ({ chat, messageId, senderId, content }) => {
+	if (!mongoose.isValidObjectId(messageId)) throw new Error('Invalid message id');
+	const trimmed = String(content ?? '').trim();
+	if (!trimmed) throw new Error('Message is empty');
+	if (trimmed.length > MAX_EDIT_LENGTH) throw new Error(`Message is too long (max ${MAX_EDIT_LENGTH} characters)`);
+
+	const message = await Message.findOne({ _id: messageId, chat: chat._id });
+	if (!message) throw new Error('Message not found');
+	if (String(message.sender) !== String(senderId)) throw new Error('You can only edit your own messages');
+	if (!message.content) throw new Error('Only text messages can be edited');
+	if (Date.now() - new Date(message.createdAt).getTime() > EDIT_WINDOW_MS) {
+		throw new Error('Messages can only be edited within 15 minutes');
+	}
+
+	message.content = trimmed;
+	message.editedAt = new Date();
+	await message.save();
+
+	const dto = toMessageDto(message);
+	const payload = {
+		chatId: String(chat._id),
+		messageId: dto._id,
+		content: dto.content,
+		editedAt: message.editedAt.toISOString(),
+	};
+	emitToUser(senderId, 'message_edited', payload);
+	const partnerId = otherParticipant(chat, senderId);
+	if (partnerId) emitToUser(partnerId, 'message_edited', payload);
+	return dto;
+};
+
+module.exports = { createMessage, advanceStatus, editMessage, isOnline };

@@ -5,7 +5,7 @@ const env = require('../config/env');
 const { verifyToken } = require('../utils/token');
 const { findChatFor, otherParticipant } = require('../utils/chatAccess');
 const { setIO, userRoom, emitToUser, isOnline } = require('./realtime');
-const { createMessage, advanceStatus } = require('../services/messageService');
+const { createMessage, advanceStatus, editMessage } = require('../services/messageService');
 
 const MAX_LENGTH = 4000;
 
@@ -77,6 +77,19 @@ const setupSocket = (httpServer) => {
 		};
 		socket.on('message_delivered', statusHandler('delivered'));
 		socket.on('messages_read', statusHandler('read'));
+
+		socket.on('edit_message', async (payload = {}, ack) => {
+			const reply = typeof ack === 'function' ? ack : () => {};
+			try {
+				const chat = await findChatFor(payload.chatId, me);
+				if (!chat) return reply({ ok: false, error: 'Chat not found' });
+				const message = await editMessage({ chat, messageId: payload.messageId, senderId: me, content: payload.content });
+				reply({ ok: true, message });
+			} catch (err) {
+				console.error('[socket] edit_message failed:', err.message);
+				reply({ ok: false, error: err.message || 'Could not edit message' });
+			}
+		});
 
 		const typingHandler = (event) => async ({ chatId } = {}) => {
 			try {

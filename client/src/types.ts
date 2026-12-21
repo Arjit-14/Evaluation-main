@@ -26,6 +26,7 @@ export interface Message {
 	attachments?: Attachment[];
 	type?: 'text';
 	status: MessageStatus;
+	editedAt?: string | null;
 	createdAt: string;
 }
 

@@ -136,3 +136,54 @@ test('attachments: upload, share, and refuse a file a browser could run', async 
 test('a socket without a valid token is refused', async () => {
 	await assert.rejects(t.socketFor('not-a-token'));
 });
+
+test('editing a message within 15 min broadcasts live, updates chat preview, and enforces sender/window checks', async () => {
+	const Message = require('../src/models/message.model');
+	const [e1, e2] = [await t.register('EditOne'), await t.register('EditTwo')];
+	const chatRes = await t.api('POST', '/chats', { token: e1.token, body: { userId: e2.user._id } });
+	assert.equal(chatRes.status, 201);
+	const eChatId = chatRes.body.chat._id;
+
+	const [s1, s2] = [await t.socketFor(e1.token), await t.socketFor(e2.token)];
+
+	const received = t.waitFor(s2, 'newMessageReceived');
+	await new Promise((res, rej) =>
+		s1.emit('newMessage', { chatId: eChatId, message: 'Original typo' }, (ack) => (ack?.ok ? res() : rej(new Error(ack?.error))))
+	);
+	const msg = await received;
+
+	const emitEdit = (sock, payload) => new Promise((res) => sock.emit('edit_message', payload, res));
+
+	// 1. Non-sender cannot edit
+	const byOther = await emitEdit(s2, { chatId: eChatId, messageId: msg._id, content: 'Hacked' });
+	assert.equal(byOther.ok, false);
+
+	// 2. Empty edit is refused
+	const emptyEdit = await emitEdit(s1, { chatId: eChatId, messageId: msg._id, content: '   ' });
+	assert.equal(emptyEdit.ok, false);
+
+	// 3. Sender edits within 15 min -> partner receives message_edited live
+	const liveEdit = t.waitFor(s2, 'message_edited');
+	const okEdit = await emitEdit(s1, { chatId: eChatId, messageId: msg._id, content: 'Fixed message' });
+	assert.equal(okEdit.ok, true);
+	const ev = await liveEdit;
+	assert.equal(ev.chatId, eChatId);
+	assert.equal(ev.messageId, msg._id);
+	assert.equal(ev.content, 'Fixed message');
+	assert.ok(ev.editedAt && !Number.isNaN(Date.parse(ev.editedAt)));
+
+	// 4. Persists on GET /messages/:chatId and updates lastMessage preview on GET /chats
+	const list = (await t.api('GET', `/messages/${eChatId}`, { token: e2.token })).body.messages;
+	assert.equal(list[0].content, 'Fixed message');
+	assert.ok(list[0].editedAt);
+	const chats = (await t.api('GET', '/chats', { token: e2.token })).body.chats;
+	const targetChat = chats.find((c) => c._id === eChatId);
+	assert.equal(targetChat.lastMessage.content, 'Fixed message');
+
+	// 5. Message older than 15 minutes cannot be edited
+	const mongoose = require('mongoose');
+	const oldDate = new Date(Date.now() - 16 * 60 * 1000);
+	await Message.collection.updateOne({ _id: new mongoose.Types.ObjectId(msg._id) }, { $set: { createdAt: oldDate } });
+	const expired = await emitEdit(s1, { chatId: eChatId, messageId: msg._id, content: 'Too late' });
+	assert.equal(expired.ok, false);
+});
