@@ -36,9 +36,15 @@ export const ConversationView = ({ chat }: { chat: ChatSummary }) => {
 	const videoRef = useRef<HTMLInputElement>(null);
 	const [newMessage, setNewMessage] = useState('');
 	const [reactionMenuFor, setReactionMenuFor] = useState<string | null>(null);
+	const [reactionDetailsFor, setReactionDetailsFor] = useState<string | null>(null);
 	const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const partner = chat.partner;
 	const online = !!partner && (onlineUsers.has(partner._id) || !!partner.online);
+	const reactionDetailsMsg = reactionDetailsFor ? messages.find((m) => m._id === reactionDetailsFor) : null;
+
+	useEffect(() => {
+		if (reactionDetailsFor && !reactionDetailsMsg?.reactions?.length) setReactionDetailsFor(null);
+	}, [reactionDetailsFor, reactionDetailsMsg?.reactions?.length]);
 
 	useEffect(() => {
 		if (!reactionMenuFor) return;
@@ -416,8 +422,8 @@ export const ConversationView = ({ chat }: { chat: ChatSummary }) => {
 												<button
 													key={r.emoji}
 													type='button'
-													onClick={() => react(msg._id, r.emoji)}
-													aria-label={`${r.emoji} ${r.count}${r.reactedByMe ? ' (remove your reaction)' : ''}`}
+													onClick={() => setReactionDetailsFor(msg._id)}
+													aria-label={`${r.emoji} ${r.count}, view reactions`}
 													className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs shadow-sm transition hover:scale-105 ${
 														r.reactedByMe
 															? 'border-[#641368]/40 bg-purple-100 font-semibold text-[#641368]'
@@ -557,6 +563,73 @@ export const ConversationView = ({ chat }: { chat: ChatSummary }) => {
 					}
 				/>
 			</div>
+
+			{/* Reactions Details Modal */}
+			{reactionDetailsMsg && !!reactionDetailsMsg.reactions?.length && (
+				<Dialog open onOpenChange={(o) => !o && setReactionDetailsFor(null)}>
+					<DialogContent className='rounded-2xl border-purple-100 p-0 sm:max-w-sm'>
+						<div className='border-b border-gray-100 px-5 py-4'>
+							<DialogTitle className='text-lg font-bold text-[#641368]'>Reactions ({reactionDetailsMsg.reactions.length})</DialogTitle>
+						</div>
+						<ul className='max-h-72 divide-y divide-gray-100 overflow-y-auto px-2 py-2'>
+							{[...reactionDetailsMsg.reactions]
+								.sort((a, b) => (a.user === user?._id ? -1 : b.user === user?._id ? 1 : 0))
+								.map((r) => {
+									const isMine = r.user === user?._id;
+									const avatarSrc = isMine
+										? user?.avatarUrl
+											? fileUrl(user.avatarUrl)
+											: personPic
+										: partner?.avatarUrl
+										? fileUrl(partner.avatarUrl)
+										: personPic;
+									const label = isMine ? 'You' : partner?.name || 'User';
+									return (
+										<li key={`${r.user}-${r.emoji}`}>
+											{isMine ? (
+												<button
+													type='button'
+													onClick={() => {
+														react(reactionDetailsMsg._id, r.emoji);
+														if ((reactionDetailsMsg.reactions?.length ?? 0) <= 1) setReactionDetailsFor(null);
+													}}
+													className='flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition hover:bg-purple-50'
+												>
+													<img
+														src={avatarSrc}
+														alt={label}
+														className='h-10 w-10 shrink-0 rounded-full object-cover'
+														onError={(e) => {
+															e.currentTarget.src = personPic;
+														}}
+													/>
+													<span className='min-w-0 flex-1'>
+														<span className='block truncate text-sm font-semibold text-gray-900'>{label}</span>
+														<span className='block text-xs text-gray-500'>Click to remove</span>
+													</span>
+													<span className='text-xl'>{r.emoji}</span>
+												</button>
+											) : (
+												<div className='flex w-full items-center gap-3 px-3 py-2.5 text-left'>
+													<img
+														src={avatarSrc}
+														alt={label}
+														className='h-10 w-10 shrink-0 rounded-full object-cover'
+														onError={(e) => {
+															e.currentTarget.src = personPic;
+														}}
+													/>
+													<span className='min-w-0 flex-1 truncate text-sm font-medium text-gray-900'>{label}</span>
+													<span className='text-xl'>{r.emoji}</span>
+												</div>
+											)}
+										</li>
+									);
+								})}
+						</ul>
+					</DialogContent>
+				</Dialog>
+			)}
 
 			{/* Voice Message Preview Modal */}
 			<Dialog open={isOpen}>
