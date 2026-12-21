@@ -1,4 +1,4 @@
-import { Check, CheckCheck, ChevronDown, Clock, LoaderCircle, SmilePlus } from 'lucide-react';
+import { Check, CheckCheck, ChevronDown, Clock, LoaderCircle, Pencil, SmilePlus, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { MdArrowBack, MdAttachFile, MdDelete, MdFileCopy, MdImage, MdMic, MdPause, MdSend, MdVideocam } from 'react-icons/md';
 import { useNavigate } from 'react-router-dom';
@@ -15,7 +15,8 @@ import { useAuth } from '~/context/AuthContext';
 import { useSocket } from '~/context/SocketContext';
 import { useConversation } from '~/hooks/useConversation';
 import { fileUrl } from '~/lib/api';
-import type { ChatSummary } from '~/types';
+import type { ChatSummary, Message } from '~/types';
+import { canEditMessage } from '~/utils/editMessage';
 import { fileFormat } from '~/utils/files';
 import { formatClock, formatLastSeen } from '~/utils/format';
 import { countNewIncoming, isNearBottom } from '~/utils/scrollUnread';
@@ -30,7 +31,7 @@ export const ConversationView = ({ chat }: { chat: ChatSummary }) => {
 	const navigate = useNavigate();
 	const { user } = useAuth();
 	const { onlineUsers } = useSocket();
-	const { messages, uploads, loading, hasMore, loadingMore, loadMore, error, partnerTyping, send, sendFiles, retry, react, notifyTyping } = useConversation(chat._id);
+	const { messages, uploads, loading, hasMore, loadingMore, loadMore, error, partnerTyping, send, sendFiles, retry, react, editMessage, notifyTyping } = useConversation(chat._id);
 	const bottomRef = useRef<HTMLDivElement>(null);
 	const stickToBottom = useRef(true);
 	const autoScrollingRef = useRef(false);
@@ -52,10 +53,17 @@ export const ConversationView = ({ chat }: { chat: ChatSummary }) => {
 	const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
 	const [reactionMenuFor, setReactionMenuFor] = useState<string | null>(null);
 	const [reactionDetailsFor, setReactionDetailsFor] = useState<string | null>(null);
+	const [editingMsg, setEditingMsg] = useState<Message | null>(null);
+	const [savingEdit, setSavingEdit] = useState(false);
 	const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const partner = chat.partner;
 	const online = !!partner && (onlineUsers.has(partner._id) || !!partner.online);
 	const reactionDetailsMsg = reactionDetailsFor ? messages.find((m) => m._id === reactionDetailsFor) : null;
+
+	useEffect(() => {
+		setEditingMsg(null);
+		setSavingEdit(false);
+	}, [chat._id]);
 
 	useEffect(() => {
 		if (reactionDetailsFor && !reactionDetailsMsg?.reactions?.length) setReactionDetailsFor(null);
@@ -340,7 +348,7 @@ export const ConversationView = ({ chat }: { chat: ChatSummary }) => {
 		const input = messageInputRef.current;
 		const { value, cursor } = insertAtCursor(newMessage, emoji, input?.selectionStart, input?.selectionEnd);
 		setNewMessage(value);
-		notifyTyping();
+		if (!editingMsg) notifyTyping();
 		requestAnimationFrame(() => {
 			const el = messageInputRef.current;
 			if (!el) return;
@@ -349,8 +357,43 @@ export const ConversationView = ({ chat }: { chat: ChatSummary }) => {
 		});
 	};
 
-	const handleEnterSend = () => {
+	const startEditing = (msg: Message) => {
+		setEditingMsg(msg);
+		setNewMessage(msg.content);
+		requestAnimationFrame(() => {
+			const el = messageInputRef.current;
+			if (!el) return;
+			el.focus();
+			el.setSelectionRange(msg.content.length, msg.content.length);
+		});
+	};
+
+	const cancelEditing = () => {
+		setEditingMsg(null);
+		setNewMessage('');
+		messageInputRef.current?.focus();
+	};
+
+	const handleEnterSend = async () => {
 		setEmojiPickerOpen(false);
+		if (editingMsg) {
+			if (savingEdit) return;
+			const trimmed = newMessage.trim();
+			if (!trimmed) return;
+			if (trimmed === editingMsg.content.trim()) {
+				cancelEditing();
+				return;
+			}
+			setSavingEdit(true);
+			const ok = await editMessage(editingMsg._id, trimmed);
+			setSavingEdit(false);
+			if (ok) {
+				setEditingMsg(null);
+				setNewMessage('');
+				messageInputRef.current?.focus();
+			}
+			return;
+		}
 		sendStagedFiles();
 		if (newMessage.trim()) {
 			send(newMessage);
@@ -460,6 +503,8 @@ export const ConversationView = ({ chat }: { chat: ChatSummary }) => {
 							const grouped = groupReactions(msg.reactions, user?._id);
 							const myReaction = msg.reactions?.find((r) => r.user === user?._id)?.emoji;
 							const pickerOpen = reactionMenuFor === msg._id;
+							const editable = canEditMessage(msg, user?._id);
+							const isEditingThis = editingMsg?._id === msg._id;
 							return (
 								<div className={`group flex flex-col ${isUserMessage ? 'items-end' : 'items-start'} ${continuesGroup ? '!mt-1' : ''}`} key={msg._id}>
 									<div className={`relative flex max-w-[85%] items-center gap-1.5 lg:max-w-2xl ${isUserMessage ? 'flex-row-reverse' : 'flex-row'}`}>
@@ -473,7 +518,7 @@ export const ConversationView = ({ chat }: { chat: ChatSummary }) => {
 											onTouchEnd={cancelLongPress}
 											className={`relative min-w-0 rounded-xl border px-4 py-3 shadow-sm ${
 												isUserMessage ? 'border-[#FFE1FE] bg-[#FFE1FE] text-black' : 'border-gray-200 bg-white text-gray-900'
-											} ${showTail ? (isUserMessage ? 'rounded-tr-none' : 'rounded-tl-none') : ''}`}
+											} ${showTail ? (isUserMessage ? 'rounded-tr-none' : 'rounded-tl-none') : ''} ${isEditingThis ? 'ring-2 ring-[#641368]/40' : ''}`}
 										>
 											{/* Pointed tail at the top corner on the sender's side: 8 px stick out into the list's padding and 2 px lie over the bubble's border */}
 											{showTail &&
@@ -496,6 +541,7 @@ export const ConversationView = ({ chat }: { chat: ChatSummary }) => {
 											{/* A very long word (or link) breaks inside the bubble instead of running out of it */}
 											{msg.content && <LinkifiedText className='whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere] sm:text-base' text={msg.content.trim()} />}
 											<p className={`mt-1 flex items-center justify-end gap-1 text-right text-[10px] ${isUserMessage ? 'text-black/60' : 'text-gray-400'}`}>
+												{msg.editedAt && <span className='italic'>edited</span>}
 												<span>{formatClock(msg.createdAt)}</span>
 												{isUserMessage && (
 													<span>
@@ -513,19 +559,36 @@ export const ConversationView = ({ chat }: { chat: ChatSummary }) => {
 											</p>
 										</div>
 
-										{canReact && (
-											<button
-												type='button'
-												data-reaction-picker
-												aria-label='React to message'
-												title='React'
-												onClick={() => setReactionMenuFor(pickerOpen ? null : msg._id)}
-												className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-gray-200 bg-white text-gray-500 shadow-sm transition hover:bg-purple-50 hover:text-[#641368] focus:opacity-100 ${
-													pickerOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-												}`}
-											>
-												<SmilePlus className='h-4 w-4' />
-											</button>
+										{(canReact || editable) && (
+											<div className='flex shrink-0 items-center gap-1'>
+												{editable && (
+													<button
+														type='button'
+														aria-label='Edit message'
+														title='Edit message'
+														onClick={() => startEditing(msg)}
+														className={`flex h-7 w-7 items-center justify-center rounded-full border border-gray-200 bg-white text-gray-500 shadow-sm transition hover:bg-purple-50 hover:text-[#641368] focus:opacity-100 ${
+															isEditingThis ? 'opacity-100 ring-1 ring-[#641368]/40' : 'opacity-0 group-hover:opacity-100'
+														}`}
+													>
+														<Pencil className='h-3.5 w-3.5' />
+													</button>
+												)}
+												{canReact && (
+													<button
+														type='button'
+														data-reaction-picker
+														aria-label='React to message'
+														title='React'
+														onClick={() => setReactionMenuFor(pickerOpen ? null : msg._id)}
+														className={`flex h-7 w-7 items-center justify-center rounded-full border border-gray-200 bg-white text-gray-500 shadow-sm transition hover:bg-purple-50 hover:text-[#641368] focus:opacity-100 ${
+															pickerOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+														}`}
+													>
+														<SmilePlus className='h-4 w-4' />
+													</button>
+												)}
+											</div>
 										)}
 
 										{pickerOpen && (
@@ -654,14 +717,37 @@ export const ConversationView = ({ chat }: { chat: ChatSummary }) => {
 						))}
 					</div>
 				)}
+				{editingMsg && (
+					<div className='mb-2 flex items-center justify-between gap-2 rounded-xl border border-purple-200 bg-purple-50/80 px-3 py-2 text-xs'>
+						<div className='min-w-0 flex-1'>
+							<p className='font-semibold text-[#641368]'>Editing message</p>
+							<p className='truncate text-gray-600'>{editingMsg.content}</p>
+						</div>
+						<button
+							type='button'
+							aria-label='Cancel editing'
+							title='Cancel editing'
+							onClick={cancelEditing}
+							className='flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-gray-500 hover:bg-purple-100 hover:text-[#641368]'
+						>
+							<X className='h-4 w-4' />
+						</button>
+					</div>
+				)}
 				<ChatComposer
 					textareaRef={messageInputRef}
-					placeholder='Type a message'
-					disabled={!partner}
+					placeholder={editingMsg ? 'Edit message' : 'Type a message'}
+					disabled={!partner || savingEdit}
 					value={newMessage}
 					onChange={(e) => {
 						setNewMessage(e.target.value);
-						if (e.target.value.trim()) notifyTyping();
+						if (!editingMsg && e.target.value.trim()) notifyTyping();
+					}}
+					onKeyDown={(e) => {
+						if (editingMsg && e.key === 'Escape') {
+							e.preventDefault();
+							cancelEditing();
+						}
 					}}
 					onSend={handleEnterSend}
 					onPaste={handlePaste}

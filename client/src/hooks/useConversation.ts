@@ -152,6 +152,11 @@ export const useConversation = (chatId: string) => {
 		setMessages((prev) => prev.map((m) => (m._id === e.messageId ? { ...m, reactions: e.reactions } : m)));
 	});
 
+	useSocketEvent<{ chatId: string; messageId: string; content: string; editedAt: string }>('message_edited', (e) => {
+		if (e.chatId !== chatId) return;
+		setMessages((prev) => prev.map((m) => (m._id === e.messageId ? { ...m, content: e.content, editedAt: e.editedAt } : m)));
+	});
+
 	useSocketEvent<{ chatId: string; senderId: string }>('typing', (e) => {
 		if (e.chatId !== chatId || e.senderId === me) return;
 		setPartnerTyping(true);
@@ -251,6 +256,31 @@ export const useConversation = (chatId: string) => {
 		[socket, chatId, me]
 	);
 
+	const editMessage = useCallback(
+		(messageId: string, text: string): Promise<boolean> => {
+			const content = text.trim();
+			if (!socket || !content) return Promise.resolve(false);
+			return new Promise((resolve) => {
+				socket.timeout(SEND_TIMEOUT_MS).emit(
+					'edit_message',
+					{ chatId, messageId, content },
+					(err: Error | null, res?: { ok: boolean; message?: Message; error?: string }) => {
+						if (err || !res?.ok) {
+							toast.error(res?.error || 'Could not edit message');
+							resolve(false);
+							return;
+						}
+						if (res.message) {
+							setMessages((prev) => prev.map((m) => (m._id === messageId ? { ...m, content: res.message!.content, editedAt: res.message!.editedAt } : m)));
+						}
+						resolve(true);
+					}
+				);
+			});
+		},
+		[socket, chatId]
+	);
+
 	// "typing…" for the partner: sent at most every 2.5 s while I type, and "stopTyping" 2 s after the last key
 	const lastTypingSent = useRef(0);
 	const stopTimer = useRef<ReturnType<typeof setTimeout>>();
@@ -268,5 +298,5 @@ export const useConversation = (chatId: string) => {
 	}, [socket, chatId]);
 	useEffect(() => () => clearTimeout(stopTimer.current), [chatId]);
 
-	return { messages, uploads, loading, hasMore, loadingMore, loadMore, error, partnerTyping, send, sendFiles, retry, react, notifyTyping };
+	return { messages, uploads, loading, hasMore, loadingMore, loadMore, error, partnerTyping, send, sendFiles, retry, react, editMessage, notifyTyping };
 };

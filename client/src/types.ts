@@ -32,6 +32,7 @@ export interface Message {
 	reactions?: Reaction[];
 	type?: 'text';
 	status: MessageStatus;
+	editedAt?: string | null;
 	createdAt: string;
 }
 

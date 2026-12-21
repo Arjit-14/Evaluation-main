@@ -10,6 +10,7 @@ const toMessageDto = (m) => {
 		reactions: (o.reactions || []).map((r) => ({ user: String(r.user?._id || r.user), emoji: r.emoji })),
 		type: o.type || 'text',
 		status: o.status,
+		editedAt: o.editedAt || null,
 		createdAt: o.createdAt,
 	};
 };

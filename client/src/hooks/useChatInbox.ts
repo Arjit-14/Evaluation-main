@@ -103,6 +103,12 @@ export const useChatInbox = (openChatId?: string) => {
 		queryClient.setQueriesData<ChatSummary>({ queryKey: ['chat'] }, (prev) => (prev ? patchPartner(prev) : prev));
 	});
 
+	// last message in a chat was edited: keep sidebar preview in sync without reload
+	useSocketEvent<{ chatId: string; messageId: string; content: string }>('message_edited', ({ chatId, messageId, content }) =>
+		update((chats) =>
+			chats.map((c) => (c._id === chatId && c.lastMessage?._id === messageId ? { ...c, lastMessage: { ...c.lastMessage, content } } : c))
+		)
+	);
 	// the chat on screen has no unread messages
 	useEffect(() => {
 		if (openChatId) clearUnread(openChatId);
