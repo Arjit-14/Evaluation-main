@@ -136,3 +136,58 @@ test('attachments: upload, share, and refuse a file a browser could run', async 
 test('a socket without a valid token is refused', async () => {
 	await assert.rejects(t.socketFor('not-a-token'));
 });
+
+test('message reactions: add, change, remove, broadcast live, persist, and block outsiders', async () => {
+	const [r1, r2, r3] = [await t.register('ReactOne'), await t.register('ReactTwo'), await t.register('ReactOut')];
+	const chatRes = await t.api('POST', '/chats', { token: r1.token, body: { userId: r2.user._id } });
+	assert.equal(chatRes.status, 201);
+	const rChatId = chatRes.body.chat._id;
+
+	const [s1, s2, s3] = [await t.socketFor(r1.token), await t.socketFor(r2.token), await t.socketFor(r3.token)];
+
+	// Send a message to react to
+	const received = t.waitFor(s2, 'newMessageReceived');
+	await new Promise((res, rej) =>
+		s1.emit('newMessage', { chatId: rChatId, message: 'React to me!' }, (ack) => (ack?.ok ? res() : rej(new Error(ack?.error))))
+	);
+	const msg = await received;
+
+	const emitReact = (sock, payload) => new Promise((res) => sock.emit('react_message', payload, res));
+
+	// 1. User 1 reacts with 👍 -> User 2 receives live event
+	const live1 = t.waitFor(s2, 'message_reaction');
+	const ack1 = await emitReact(s1, { chatId: rChatId, messageId: msg._id, emoji: '👍' });
+	assert.equal(ack1.ok, true);
+	const ev1 = await live1;
+	assert.equal(ev1.messageId, msg._id);
+	assert.deepEqual(ev1.reactions, [{ user: r1.user._id, emoji: '👍' }]);
+
+	// 2. User 1 changes reaction to ❤️ -> replaces (still 1 reaction for User 1)
+	const live2 = t.waitFor(s2, 'message_reaction');
+	const ack2 = await emitReact(s1, { chatId: rChatId, messageId: msg._id, emoji: '❤️' });
+	assert.equal(ack2.ok, true);
+	const ev2 = await live2;
+	assert.deepEqual(ev2.reactions, [{ user: r1.user._id, emoji: '❤️' }]);
+
+	// 3. User 2 also reacts with ❤️ -> both stored (count 2)
+	const live3 = t.waitFor(s1, 'message_reaction');
+	const ack3 = await emitReact(s2, { chatId: rChatId, messageId: msg._id, emoji: '❤️' });
+	assert.equal(ack3.ok, true);
+	const ev3 = await live3;
+	assert.equal(ev3.reactions.length, 2);
+
+	// 4. User 1 clicks ❤️ again -> removes User 1's reaction, User 2's stays
+	const live4 = t.waitFor(s2, 'message_reaction');
+	const ack4 = await emitReact(s1, { chatId: rChatId, messageId: msg._id, emoji: '❤️' });
+	assert.equal(ack4.ok, true);
+	const ev4 = await live4;
+	assert.deepEqual(ev4.reactions, [{ user: r2.user._id, emoji: '❤️' }]);
+
+	// 5. Persists across reload (GET /messages/:chatId)
+	const list = (await t.api('GET', `/messages/${rChatId}`, { token: r1.token })).body.messages;
+	assert.deepEqual(list[0].reactions, [{ user: r2.user._id, emoji: '❤️' }]);
+
+	// 6. Outsider cannot react
+	const bad = await emitReact(s3, { chatId: rChatId, messageId: msg._id, emoji: '😂' });
+	assert.equal(bad.ok, false);
+});
