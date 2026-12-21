@@ -5,7 +5,7 @@ const env = require('../config/env');
 const { verifyToken } = require('../utils/token');
 const { findChatFor, otherParticipant } = require('../utils/chatAccess');
 const { setIO, userRoom, emitToUser, isOnline } = require('./realtime');
-const { createMessage, advanceStatus } = require('../services/messageService');
+const { createMessage, advanceStatus, toggleReaction } = require('../services/messageService');
 
 const MAX_LENGTH = 4000;
 
@@ -77,6 +77,19 @@ const setupSocket = (httpServer) => {
 		};
 		socket.on('message_delivered', statusHandler('delivered'));
 		socket.on('messages_read', statusHandler('read'));
+
+		socket.on('react_message', async (payload = {}, ack) => {
+			const reply = typeof ack === 'function' ? ack : () => {};
+			try {
+				const chat = await findChatFor(payload.chatId, me);
+				if (!chat) return reply({ ok: false, error: 'Chat not found' });
+				const reactions = await toggleReaction({ chat, messageId: payload.messageId, userId: me, emoji: payload.emoji });
+				reply({ ok: true, reactions });
+			} catch (err) {
+				console.error('[socket] react_message failed:', err.message);
+				reply({ ok: false, error: err.message || 'Could not update reaction' });
+			}
+		});
 
 		const typingHandler = (event) => async ({ chatId } = {}) => {
 			try {

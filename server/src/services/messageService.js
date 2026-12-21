@@ -57,4 +57,37 @@ const advanceStatus = async ({ chatId, receiverId, messageIds, status }) => {
 	return rows.map((r) => String(r._id));
 };
 
-module.exports = { createMessage, advanceStatus, isOnline };
+/**
+ * Adds, changes, or removes a user's single reaction on a message in `chat`, then broadcasts `message_reaction`
+ * to both participants (so multi-device sessions and the partner stay in sync).
+ */
+const toggleReaction = async ({ chat, messageId, userId, emoji }) => {
+	if (!mongoose.isValidObjectId(messageId)) throw new Error('Invalid message id');
+	const trimmed = String(emoji ?? '').trim();
+	if (trimmed.length > 16) throw new Error('Invalid reaction');
+
+	const message = await Message.findOne({ _id: messageId, chat: chat._id });
+	if (!message) throw new Error('Message not found');
+
+	const uid = String(userId);
+	const existingIdx = message.reactions.findIndex((r) => String(r.user) === uid);
+	if (existingIdx >= 0) {
+		if (!trimmed || message.reactions[existingIdx].emoji === trimmed) {
+			message.reactions.splice(existingIdx, 1);
+		} else {
+			message.reactions[existingIdx].emoji = trimmed;
+		}
+	} else if (trimmed) {
+		message.reactions.push({ user: userId, emoji: trimmed });
+	}
+
+	await message.save();
+	const reactions = message.reactions.map((r) => ({ user: String(r.user), emoji: r.emoji }));
+	const payload = { chatId: String(chat._id), messageId: String(message._id), reactions };
+	emitToUser(uid, 'message_reaction', payload);
+	const partnerId = otherParticipant(chat, uid);
+	if (partnerId) emitToUser(partnerId, 'message_reaction', payload);
+	return reactions;
+};
+
+module.exports = { createMessage, advanceStatus, toggleReaction, isOnline };
